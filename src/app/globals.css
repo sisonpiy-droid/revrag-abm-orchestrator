@@ -1,0 +1,72 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-parchment: #f5f4ed;
+  --bg-ivory: #faf9f5;
+  --bg-card: #ffffff;
+  --ink-primary: #141413;
+  --ink-secondary: #5e5d59;
+  --ink-muted: #87867f;
+  --border-warm: #e6e4da;
+  --accent-forest: #1b4d3e;
+  --accent-terracotta: #c96442;
+}
+
+body {
+  background-color: var(--bg-parchment);
+  color: var(--ink-primary);
+  overflow-x: hidden;
+}
+
+.ring-card {
+  background-color: #ffffff;
+  box-shadow:
+    0 0 0 1px #e6e4da,
+    0 4px 20px -10px rgba(20, 20, 19, 0.06);
+}
+
+.ring-ivory {
+  background-color: #faf9f5;
+  box-shadow: 0 0 0 1px #e6e4da;
+}
+
+@keyframes subtlePulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.pulse-dot {
+  animation: subtlePulse 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-dot {
+    animation: none;
+  }
+}
+
+@media print {
+  @page {
+    size: landscape;
+    margin: 10mm;
+  }
+  body {
+    background: #ffffff !important;
+    color: #141413 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .print-break-avoid {
+    break-inside: avoid;
+  }
+}
