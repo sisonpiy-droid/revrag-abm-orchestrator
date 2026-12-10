@@ -7,3 +7,6 @@ node_modules/
 .cache/
 data/live-runs/
 *.log
+
+.vercel
+.env*

@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildPreemptiveComplianceBlocker } from '../src/lib/compliance-builder';
+import {
+  computeCommitteeReadiness,
+  computePilotRoiModel,
+  generateStandaloneHtmlBrief,
+} from '../src/lib/economics';
 import { detectBfsiVertical } from '../src/lib/revrag-context';
 import { buildCoordinatedSequence } from '../src/lib/sequence-builder';
 import type { AccountPlan, StakeholderProfile } from '../src/lib/types';
@@ -269,4 +274,78 @@ test('regulator-specific compliance one-pager adapts across RBI, IRDAI, and SEBI
   assert.match(irdai.onePager.regulatorFramework, /IRDAI/);
   assert.ok(irdai.onePager.controlMatrix.some((r) => r.epistemicTag === 'CLAIM'));
   assert.ok(irdai.onePager.controlMatrix.some((r) => r.epistemicTag === 'TODO-CONFIRM'));
+});
+
+test('pilot ROI model computes break-even inflection and monotonic scenarios in code', () => {
+  const res = computePilotRoiModel({
+    monthlyDropoffs: 10000,
+    recoveryLiftPct: 10,
+    marginPerCustomerInr: 2000,
+    monthlyPilotCostInr: 400000,
+  });
+  // Break-even: 400,000 / 2,000 = 200 customers -> 2.0% of 10,000 drop-offs
+  assert.equal(res.breakEvenCustomers, 200);
+  assert.equal(res.breakEvenRecoveryPct, 2);
+  assert.equal(res.recoveredPerMonth, 1000);
+  assert.equal(res.monthlyRevenueInr, 2000000);
+  assert.equal(res.netMonthlyGainInr, 1600000);
+  assert.equal(res.roiMultiple, 5);
+
+  // Zero-lift stress test loses exactly the monthly pilot cost
+  assert.equal(res.scenarios[0].netMonthlyGainInr, -400000);
+  // Monotonic across conservative -> base -> stretch
+  assert.ok(res.scenarios[1].netMonthlyGainInr < res.scenarios[2].netMonthlyGainInr);
+  assert.ok(res.scenarios[2].netMonthlyGainInr < res.scenarios[3].netMonthlyGainInr);
+});
+
+test('committee readiness rubric sums cleanly and standalone HTML brief escapes hostile text', () => {
+  const hostilePlan = {
+    id: 'test-xss',
+    createdAt: '2026-12-10T10:00:00.000Z',
+    companyName: 'Acme <script>alert(1)</script> Finance',
+    vertical: 'lending_nbfc',
+    verticalLabel: 'Lending / NBFC',
+    regulator: 'RBI',
+    companySummary: 'Summary text',
+    committee: [
+      {
+        roleId: 'champion',
+        roleLabel: 'Champion',
+        roleShortLabel: 'Champion',
+        meddicMapping: 'Champion',
+        status: 'verified',
+        name: 'Asha Rao',
+        title: 'Head of CX',
+        sourceUrl: 'https://example.com',
+        sourceTitle: 'Team',
+        sourceQuote: 'Asha Rao, Head of CX',
+        verificationNote: 'ok',
+        publicSignals: [],
+        inferredDisclaimer: 'Likely, based on role and public activity',
+        likelyPriorities: ['Cut drop-offs'],
+        likelyPainPoints: ['KYC friction'],
+        revragValueHook: 'In-app co-pilot',
+      },
+    ],
+    touches: [],
+    complianceBlocker: buildPreemptiveComplianceBlocker('Acme Finance', 'lending_nbfc', null, null),
+    telemetry: {
+      verifiedRolesCount: 1,
+      unfilledRolesCount: 3,
+      candidatesRejectedCount: 0,
+      complianceGatesPassed: 10,
+      complianceGatesTotal: 10,
+      estimatedCostUsd: 0.03,
+    },
+  } as unknown as AccountPlan;
+
+  const r = computeCommitteeReadiness(hostilePlan, new Set(), 0);
+  const sum = r.breakdown.reduce((s, b) => s + b.score, 0);
+  assert.equal(r.score, sum);
+  assert.ok(r.score >= 0 && r.score <= 100);
+
+  const html = generateStandaloneHtmlBrief(hostilePlan, [], new Set(), {});
+  assert.ok(!html.includes('<script>alert(1)</script>'));
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(html.includes('Human-Review Drafts Only'));
 });

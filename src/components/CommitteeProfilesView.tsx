@@ -3,12 +3,14 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   CheckCircle2,
   Copy,
   ExternalLink,
   Info,
   Search,
   ShieldCheck,
+  UserPlus,
   UserX,
 } from 'lucide-react';
 import type { AccountPlan, StakeholderProfile } from '@/lib/types';
@@ -18,6 +20,7 @@ interface CommitteeProfilesViewProps {
   overlappingNames: Set<string>;
   onJumpToOverlaps: () => void;
   onJumpToDrafts: (roleId: StakeholderProfile['roleId']) => void;
+  onUnlockRole: (member: StakeholderProfile) => void;
 }
 
 export function CommitteeProfilesView({
@@ -25,8 +28,10 @@ export function CommitteeProfilesView({
   overlappingNames,
   onJumpToOverlaps,
   onJumpToDrafts,
+  onUnlockRole,
 }: CommitteeProfilesViewProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [vaultOpen, setVaultOpen] = useState(false);
 
   const copyText = (key: string, text: string) => {
     navigator.clipboard?.writeText(text);
@@ -188,8 +193,8 @@ export function CommitteeProfilesView({
                         <span className="font-semibold">3. Warm Champion Path:</span>{' '}
                         {m.unfilledDiscoveryPlan.championIntroPath}
                       </div>
-                      <div className="pt-1">
-                        <div className="flex items-center justify-between gap-2 bg-white border border-borderwarm rounded-lg px-3 py-2">
+                      <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex-1 min-w-[220px] flex items-center justify-between gap-2 bg-white border border-borderwarm rounded-lg px-3 py-2">
                           <div className="flex items-center gap-2 min-w-0">
                             <Search className="w-3.5 h-3.5 text-stone shrink-0" />
                             <code className="font-mono text-[11px] text-olive truncate">
@@ -207,6 +212,14 @@ export function CommitteeProfilesView({
                             {copiedKey === m.roleId ? 'Copied' : 'Copy Query'}
                           </button>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => onUnlockRole(m)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-forest text-white text-[12px] font-medium hover:bg-ink transition-colors shrink-0"
+                        >
+                          <UserPlus className="w-3.5 h-3.5" />
+                          Fill via Referral &amp; Unlock
+                        </button>
                       </div>
                     </div>
                   ) : null}
@@ -301,6 +314,64 @@ export function CommitteeProfilesView({
                   <span className="ml-2 font-mono text-[10.5px] uppercase text-stone">{r.roleId}</span>
                 </div>
                 <span className="text-terracotta text-[12px]">{r.reason}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Full Account Evidence Vault ([EV-1]..[EV-N]) */}
+      <div className="ring-card rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-forest font-semibold">
+              Complete Account Citation Vault
+            </span>
+            <h3 className="font-serif text-[18px] font-medium text-ink">
+              All {plan.evidence.length} Grounded Source Citations ({plan.companyName})
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={() => setVaultOpen((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sand text-ink text-[12px] font-medium hover:bg-forest hover:text-white transition-colors"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            {vaultOpen ? 'Hide Evidence Vault' : `Inspect All ${plan.evidence.length} Citations`}
+          </button>
+        </div>
+
+        {vaultOpen && (
+          <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+            {plan.evidence.map((ev) => (
+              <div
+                key={ev.id}
+                className="rounded-xl bg-ivory border border-borderwarm p-3.5 text-[12.5px] space-y-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`font-mono text-[10.5px] font-semibold px-1.5 py-0.5 rounded ${
+                      ev.tag === 'VERIFIED'
+                        ? 'bg-forest-soft text-forest'
+                        : 'bg-[#EBF2F7] text-[#1D4E78]'
+                    }`}
+                  >
+                    [{ev.id}] · {ev.tag}
+                  </span>
+                  {ev.url && (
+                    <a
+                      href={ev.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] text-forest hover:underline truncate max-w-[220px]"
+                    >
+                      {ev.sourceTitle || ev.url}
+                      <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                    </a>
+                  )}
+                </div>
+                <div className="font-medium text-ink">{ev.claim}</div>
+                <div className="text-olive italic text-[12px]">&ldquo;{ev.quote}&rdquo;</div>
               </div>
             ))}
           </div>

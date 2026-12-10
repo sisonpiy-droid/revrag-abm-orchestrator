@@ -4,13 +4,16 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
+  Calculator,
   Check,
   CheckCircle2,
   ChevronRight,
   Copy,
   Download,
   ExternalLink,
+  FileCode2,
   FileText,
+  Gauge,
   Layers,
   Loader2,
   Lock,
@@ -19,9 +22,14 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
+import {
+  computeCommitteeReadiness,
+  generateStandaloneHtmlBrief,
+} from '@/lib/economics';
 import type {
   AccountPlan,
   BfsiVertical,
@@ -35,6 +43,8 @@ import { CommitteeProfilesView } from './CommitteeProfilesView';
 import { CompliancePackView } from './CompliancePackView';
 import { DraftReviewStudio } from './DraftReviewStudio';
 import { OverlapsAndProofView } from './OverlapsAndProofView';
+import { PilotRoiAndReplyLab } from './PilotRoiAndReplyLab';
+import { UnlockRoleModal } from './UnlockRoleModal';
 import { VisualSwimlaneTimeline } from './VisualSwimlaneTimeline';
 
 interface AbmOrchestratorAppProps {
@@ -42,7 +52,7 @@ interface AbmOrchestratorAppProps {
   liveSearchReady: boolean;
 }
 
-type ActiveTab = 'timeline' | 'committee' | 'drafts' | 'compliance' | 'proof';
+type ActiveTab = 'timeline' | 'committee' | 'drafts' | 'compliance' | 'lab' | 'proof';
 
 const LOCAL_PLANS_KEY = 'revrag_abm_live_plans_v1';
 const LOCAL_APPROVALS_KEY = 'revrag_abm_approvals_v1';
@@ -65,14 +75,23 @@ export function AbmOrchestratorApp({
   const [activeTab, setActiveTab] = useState<ActiveTab>('timeline');
   const [roleDraftFilter, setRoleDraftFilter] = useState<CommitteeRoleId | 'all'>('all');
 
-  // Interactive Draft & Slide-Over State
+  // Interactive Draft, Slide-Over, Unlock Modal, Readiness & Opt-Out Suppression State
   const [drawerTouch, setDrawerTouch] = useState<SequenceTouch | null>(null);
+  const [unlockTarget, setUnlockTarget] = useState<StakeholderProfile | null>(null);
+  const [readinessOpen, setReadinessOpen] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [selectedTouchId, setSelectedTouchId] = useState<string | null>(null);
   const [approvedByPlan, setApprovedByPlan] = useState<Record<string, string[]>>({});
+  const [suppressedByPlan, setSuppressedByPlan] = useState<Record<string, CommitteeRoleId[]>>({});
   const [editedByPlan, setEditedByPlan] = useState<
     Record<string, Record<string, { subject?: string; body: string }>>
   >({});
   const [copiedDrawer, setCopiedDrawer] = useState(false);
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 3200);
+  };
 
   // Live Orchestrator Composer State
   const [composerOpen, setComposerOpen] = useState<boolean>(initialPlans.length === 0);
@@ -92,13 +111,18 @@ export function AbmOrchestratorApp({
       const savedPlans = JSON.parse(localStorage.getItem(LOCAL_PLANS_KEY) || '[]') as AccountPlan[];
       if (Array.isArray(savedPlans) && savedPlans.length > 0) {
         setPlans((prev) => {
-          const map = new Map(prev.map((p) => [p.id, p]));
+          const prevIds = new Set(prev.map((p) => p.id));
+          const merged = [...prev];
           for (const sp of savedPlans) {
-            if (sp && sp.id && !map.has(sp.id)) map.set(sp.id, sp);
+            if (!sp || !sp.id) continue;
+            if (prevIds.has(sp.id)) {
+              const idx = merged.findIndex((x) => x.id === sp.id);
+              if (idx >= 0) merged[idx] = sp;
+            } else {
+              merged.unshift(sp);
+            }
           }
-          return [...map.values()].sort(
-            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-          );
+          return merged;
         });
       }
       const savedApprovals = JSON.parse(
@@ -136,10 +160,89 @@ export function AbmOrchestratorApp({
     [approvedByPlan, activePlan]
   );
 
+  const suppressedSet = useMemo(
+    () => new Set<CommitteeRoleId>(activePlan ? suppressedByPlan[activePlan.id] || [] : []),
+    [suppressedByPlan, activePlan]
+  );
+
+  const readiness = useMemo(
+    () =>
+      activePlan
+        ? computeCommitteeReadiness(activePlan, approvedSet, activePlanOverlaps.length)
+        : null,
+    [activePlan, approvedSet, activePlanOverlaps.length]
+  );
+
   const editedMap = useMemo(
     () => (activePlan ? editedByPlan[activePlan.id] || {} : {}),
     [editedByPlan, activePlan]
   );
+
+  const handleSuppressRole = (roleId: CommitteeRoleId) => {
+    if (!activePlan) return;
+    setSuppressedByPlan((prev) => {
+      const cur = new Set(prev[activePlan.id] || []);
+      cur.add(roleId);
+      return { ...prev, [activePlan.id]: [...cur] };
+    });
+    showToast('Opt-out hard-stop enforced: stakeholder lane suppressed on timeline.');
+  };
+
+  const handleRoleUnlocked = (updatedPlan: AccountPlan, unlockedTouchIds: string[]) => {
+    setPlans((prev) => {
+      const next = prev.map((p) => (p.id === updatedPlan.id ? updatedPlan : p));
+      try {
+        const existingLocal = JSON.parse(
+          localStorage.getItem(LOCAL_PLANS_KEY) || '[]'
+        ) as AccountPlan[];
+        const mergedLocal = [
+          updatedPlan,
+          ...existingLocal.filter((p) => p.id !== updatedPlan.id),
+        ].slice(0, 12);
+        localStorage.setItem(LOCAL_PLANS_KEY, JSON.stringify(mergedLocal));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    setUnlockTarget(null);
+    setDrawerTouch(null);
+    showToast(
+      `Role verified & unlocked ${unlockedTouchIds.join(', ')} with human-review draft(s).`
+    );
+  };
+
+  const handleInjectRoiIntoEconomicBuyer = (roiParagraph: string) => {
+    if (!activePlan) return;
+    const t3 = activePlan.touches.find((t) => t.id === 'T3');
+    if (!t3 || !t3.draft) {
+      showToast('Economic Buyer T3 is blocked until the Economic Buyer role is verified.');
+      return;
+    }
+    const existingBody = editedMap.T3?.body ?? t3.draft.body;
+    const updatedBody = existingBody.includes('break-even requires just')
+      ? existingBody
+      : `${existingBody}\n\n${roiParagraph}`;
+    handleEditDraft('T3', {
+      subject: editedMap.T3?.subject ?? t3.draft.subject,
+      body: updatedBody,
+    });
+    setSelectedTouchId('T3');
+    showToast('Injected labeled ROI & break-even paragraph into T3 Economic Buyer draft.');
+  };
+
+  const exportOnePageHtml = () => {
+    if (!activePlan) return;
+    const html = generateStandaloneHtmlBrief(activePlan, overlaps, approvedSet, editedMap);
+    const blob = new Blob([html], { type: 'text/html; charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `RevRag-ABM-Plan-${activePlan.id}.html`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
+    showToast('Downloaded standalone offline HTML account plan.');
+  };
 
   const toggleApprove = (touchId: string) => {
     if (!activePlan) return;
@@ -270,12 +373,6 @@ export function AbmOrchestratorApp({
     setDrawerTouch(touch);
   };
 
-  const handleSelectUnfilledFromTimeline = (member: StakeholderProfile) => {
-    setDrawerTouch(null);
-    setActiveTab('committee');
-    setRoleDraftFilter(member.roleId);
-  };
-
   const evidenceMap = useMemo(
     () => new Map((activePlan?.evidence || []).map((e) => [e.id, e])),
     [activePlan]
@@ -331,12 +428,21 @@ export function AbmOrchestratorApp({
               <>
                 <button
                   type="button"
+                  onClick={exportOnePageHtml}
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-forest-soft text-forest text-[12.5px] font-medium hover:bg-forest hover:text-white transition-colors"
+                  title="Download self-contained offline HTML one-page executive account brief"
+                >
+                  <FileCode2 className="w-3.5 h-3.5" />
+                  <span>HTML Brief</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => window.print()}
-                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sand text-ink text-[12.5px] font-medium hover:bg-ink hover:text-ivory transition-colors"
+                  className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sand text-ink text-[12.5px] font-medium hover:bg-ink hover:text-ivory transition-colors"
                   title="Print one-page visual account plan or save as PDF"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>One-Page PDF</span>
+                  <span>PDF</span>
                 </button>
                 <button
                   type="button"
@@ -588,42 +694,98 @@ export function AbmOrchestratorApp({
                 </p>
               </div>
 
-              {/* Quick Cross-Account Overlap Alert Pill if Active */}
-              {activePlanOverlaps.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('proof')}
-                  className="no-print text-left rounded-xl bg-terracotta-soft border border-terracotta/40 px-4 py-3 max-w-sm hover:border-terracotta transition-colors"
-                >
-                  <div className="flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-terracotta font-semibold">
-                    <AlertTriangle className="w-3.5 h-3.5" />
-                    Cross-Account Overlap Flagged ({activePlanOverlaps.length})
+              {/* Right Executive Telemetry Stack: Readiness Score + Overlap Alert */}
+              <div className="no-print flex flex-wrap items-start gap-3">
+                {readiness && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setReadinessOpen((v) => !v)}
+                      className="text-left rounded-xl bg-white border border-borderwarm px-4 py-2.5 hover:border-forest transition-colors flex items-center gap-3"
+                    >
+                      <div className="w-10 h-10 rounded-full bg-forest-soft border border-[#C5DDD3] flex items-center justify-center font-mono text-[13px] font-bold text-forest">
+                        {readiness.score}
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.08em] text-stone font-semibold">
+                          <Gauge className="w-3 h-3 text-forest" />
+                          Deal Readiness
+                        </div>
+                        <div className="text-[13px] font-semibold text-ink leading-tight">
+                          {readiness.grade} ({readiness.score}/100)
+                        </div>
+                      </div>
+                    </button>
+
+                    {readinessOpen && (
+                      <div className="absolute right-0 mt-2 w-80 rounded-2xl bg-white border border-borderwarm shadow-xl p-4 z-20 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-forest font-semibold">
+                            Deterministic Rubric Breakdown
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setReadinessOpen(false)}
+                            className="text-stone hover:text-ink"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        {readiness.breakdown.map((b) => (
+                          <div key={b.label} className="space-y-1">
+                            <div className="flex items-center justify-between text-[12px]">
+                              <span className="font-medium text-ink">{b.label}</span>
+                              <span className="font-mono text-[11px] font-semibold text-forest">
+                                {b.score}/{b.max}
+                              </span>
+                            </div>
+                            <div className="h-1.5 rounded-full bg-sand overflow-hidden">
+                              <div
+                                className="h-full bg-forest"
+                                style={{ width: `${Math.round((b.score / b.max) * 100)}%` }}
+                              />
+                            </div>
+                            <div className="text-[11px] text-olive">{b.detail}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <div className="text-[12.5px] text-ink mt-1">
-                    <strong>{activePlanOverlaps[0].stakeholderName}</strong> also appears in{' '}
-                    {activePlanOverlaps[0].occurrences
-                      .filter((o) => o.accountId !== activePlan.id)
-                      .map((o) => o.companyName)
-                      .join(', ')}
-                    . Click to de-conflict sequence →
-                  </div>
-                </button>
-              )}
+                )}
+
+                {activePlanOverlaps.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('proof')}
+                    className="text-left rounded-xl bg-terracotta-soft border border-terracotta/40 px-4 py-2.5 max-w-sm hover:border-terracotta transition-colors"
+                  >
+                    <div className="flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-terracotta font-semibold">
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      Cross-Account Overlap Flagged ({activePlanOverlaps.length})
+                    </div>
+                    <div className="text-[12.5px] text-ink mt-0.5">
+                      <strong>{activePlanOverlaps[0].stakeholderName}</strong> also appears in{' '}
+                      {activePlanOverlaps[0].occurrences
+                        .filter((o) => o.accountId !== activePlan.id)
+                        .map((o) => o.companyName)
+                        .join(', ')}
+                      . Click to de-conflict →
+                    </div>
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Primary Navigation Tabs (5 clean buyer views) */}
+            {/* Primary Navigation Tabs (6 clean buyer views) */}
             <nav className="flex items-center gap-1.5 border-b border-borderwarm pb-px overflow-x-auto no-print">
               {(
                 [
-                  ['timeline', 'Visual Timeline & Overview', Layers],
+                  ['timeline', 'Visual Timeline', Layers],
                   ['committee', 'Committee & Profiles', Users],
                   ['drafts', 'Draft Review Queue', FileText],
-                  ['compliance', `Risk Blocker & ${activePlan.regulator} Pack`, ShieldAlert],
-                  [
-                    'proof',
-                    `Overlaps (${overlaps.length}) & Proof`,
-                    ShieldCheck,
-                  ],
+                  ['compliance', `Risk & ${activePlan.regulator} Pack`, ShieldAlert],
+                  ['lab', 'ROI & Reply Lab', Calculator],
+                  ['proof', `Overlaps (${overlaps.length}) & Proof`, ShieldCheck],
                 ] as const
               ).map(([id, label, Icon]) => {
                 const isActive = activeTab === id;
@@ -655,8 +817,9 @@ export function AbmOrchestratorApp({
                   plan={activePlan}
                   selectedTouchId={selectedTouchId}
                   approvedTouchIds={approvedSet}
+                  suppressedRoles={suppressedSet}
                   onSelectTouch={handleSelectTouchFromTimeline}
-                  onSelectUnfilledRole={handleSelectUnfilledFromTimeline}
+                  onUnlockRole={(member) => setUnlockTarget(member)}
                   onOpenCompliancePack={() => setActiveTab('compliance')}
                 />
 
@@ -780,6 +943,7 @@ export function AbmOrchestratorApp({
                   setRoleDraftFilter(roleId);
                   setActiveTab('drafts');
                 }}
+                onUnlockRole={(member) => setUnlockTarget(member)}
               />
             )}
 
@@ -800,7 +964,17 @@ export function AbmOrchestratorApp({
             {/* TAB 4: PRE-EMPTIVE RISK BLOCKER & COMPLIANCE ONE-PAGER */}
             {activeTab === 'compliance' && <CompliancePackView plan={activePlan} />}
 
-            {/* TAB 5: CROSS-ACCOUNT OVERLAPS & REAL PROOF BENCHMARK */}
+            {/* TAB 5: PILOT ROI MODELER & LIVE REPLY / OBJECTION RE-ORCHESTRATOR */}
+            {activeTab === 'lab' && (
+              <PilotRoiAndReplyLab
+                plan={activePlan}
+                suppressedRoles={suppressedSet}
+                onSuppressRole={handleSuppressRole}
+                onInjectRoiIntoEconomicBuyer={handleInjectRoiIntoEconomicBuyer}
+              />
+            )}
+
+            {/* TAB 6: CROSS-ACCOUNT OVERLAPS & REAL PROOF BENCHMARK */}
             {activeTab === 'proof' && (
               <OverlapsAndProofView
                 allPlans={plans}
@@ -878,18 +1052,34 @@ export function AbmOrchestratorApp({
                     Blocked — Stakeholder Not Yet Verified
                   </div>
                   <p className="text-ink">
-                    Never invent an executive name. Open the Committee tab for the referral and regulatory filing lookup kit.
+                    Never invent an executive name. Fill this role once verified via referral or regulatory filing to automatically draft and unlock this touch.
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDrawerTouch(null);
-                      setActiveTab('committee');
-                    }}
-                    className="text-forest font-medium underline"
-                  >
-                    Go to unfilled role discovery kit →
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const m = activePlan.committee.find(
+                          (c) => c.roleId === drawerTouch.roleId
+                        );
+                        setDrawerTouch(null);
+                        if (m) setUnlockTarget(m);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-forest text-white text-[12px] font-medium hover:bg-ink"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      Fill via Referral &amp; Unlock Now
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerTouch(null);
+                        setActiveTab('committee');
+                      }}
+                      className="text-forest text-[12.5px] font-medium underline"
+                    >
+                      Open discovery kit →
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <>
@@ -1000,6 +1190,24 @@ export function AbmOrchestratorApp({
               )}
             </div>
           </aside>
+        </div>
+      )}
+
+      {/* Human-in-the-Loop Unfilled Role Verification Modal */}
+      {unlockTarget && activePlan && (
+        <UnlockRoleModal
+          plan={activePlan}
+          member={unlockTarget}
+          onClose={() => setUnlockTarget(null)}
+          onUnlocked={handleRoleUnlocked}
+        />
+      )}
+
+      {/* Subtle Action Confirmation Toast */}
+      {toastMsg && (
+        <div className="fixed bottom-5 right-5 z-50 rounded-xl bg-ink text-ivory px-4 py-2.5 text-[13px] shadow-xl flex items-center gap-2 no-print">
+          <CheckCircle2 className="w-4 h-4 text-[#7CD4B1] shrink-0" />
+          <span>{toastMsg}</span>
         </div>
       )}
     </div>
