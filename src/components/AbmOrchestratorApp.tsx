@@ -718,7 +718,7 @@ export function AbmOrchestratorApp({
                     </button>
 
                     {readinessOpen && (
-                      <div className="absolute right-0 mt-2 w-80 rounded-2xl bg-white border border-borderwarm shadow-xl p-4 z-20 space-y-2.5">
+                      <div className="absolute left-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-2xl bg-white border border-borderwarm shadow-xl p-4 z-30 space-y-2.5">
                         <div className="flex items-center justify-between">
                           <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-forest font-semibold">
                             Deterministic Rubric Breakdown

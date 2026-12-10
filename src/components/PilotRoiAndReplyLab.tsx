@@ -190,7 +190,7 @@ export function PilotRoiAndReplyLab({
 
               <div>
                 <div className="flex justify-between text-[12.5px] mb-1">
-                  <span className="text-olive">Monthly drop-offs ({defaultCfg.unitLabel.split(' ')[0]}...)</span>
+                  <span className="text-olive">Monthly digital drop-offs</span>
                   <span className="font-mono font-semibold text-ink">
                     {monthlyDropoffs.toLocaleString('en-IN')} / mo
                   </span>
